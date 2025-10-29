@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Greenwich building footprints — Leaflet</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha512-some-integrity" crossorigin=""/>
+
+  <style>
+    html,body,#map { height:100%; margin:0; padding:0; }
+    .legend { background: white; padding:6px 8px; font: 12px/14px Arial; }
+  </style>
+</head>
+<body>
+<div id="map"></div>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha512-some-integrity" crossorigin=""></script>
+
+<script>
+/*
+  Simple Leaflet map showing building footprints for (Royal) Borough of Greenwich.
+  Two modes:
+  - useLocal = false -> request building footprints from Overpass API (live)
+  - useLocal = true  -> fetch local file at localGeojsonUrl (recommended for production)
+*/
+
+const useLocal = false; // set true if you commit a local data/greenwich-buildings.geojson file
+const localGeojsonUrl = 'data/greenwich-buildings.geojson';
+
+const map = L.map('map').setView([51.48, 0.0], 13); // Greenwich approx center
+
+// Base map
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+// Style function for buildings
+function buildingStyle(feature) {
+  const area = feature.properties && feature.properties.area;
+  // simple size-based color ramp (if area known)
+  let fill = '#ffeda0';
+  if (area > 500) fill = '#fed976';
+  if (area > 2000) fill = '#feb24c';
+  if (area > 10000) fill = '#fd8d3c';
+  return {
+    color: '#d95f0e',
+    weight: 1,
+    fillColor: fill,
+    fillOpacity: 0.6
+  };
+}
+
+// Add GeoJSON to map with popups
+function addBuildingsToMap(geojson) {
+  const layer = L.geoJSON(geojson, {
+    style: buildingStyle,
+    onEachFeature: function (feature, layer) {
+      const props = feature.properties || {};
+      const name = props.name || props.building || '';
+      const floors = props.building: ? props.building : '';
+      // build a popup content
+      let html = '<div>';
+      if (name) html += '<strong>' + name + '</strong><br/>';
+      if (props['addr:housenumber'] || props['addr:street']) {
+        html += (props['addr:housenumber'] || '') + ' ' + (props['addr:street'] || '') + '<br/>';
+      }
+      if (props.height) html += 'Height: ' + props.height + '<br/>';
+      if (props['building:levels']) html += 'Levels: ' + props['building:levels'] + '<br/>';
+      html += '</div>';
+      layer.bindPopup(html);
+    }
+  }).addTo(map);
+
+  map.fitBounds(layer.getBounds(), { padding: [20, 20] });
+}
+
+// Overpass query (find buildings inside Greenwich boundary)
+const overpassQuery = `[out:json][timeout:60];
+// find area by name (Royal Borough of Greenwich or Greenwich)
+area["boundary"="administrative"]["name"~"Royal Borough of Greenwich|Greenwich",i]->.searchArea;
+(
+  way["building"](area.searchArea);
+  relation["building"](area.searchArea);
+);
+out body;
+>;
+out skel qt;`;
+
+// Function to convert Overpass JSON to GeoJSON (simple converter)
+function overpassToGeoJSON(data) {
+  // Minimal conversion: use osmtogeojson library recommended for robustness.
+  // Here we attempt a lightweight conversion; for reliability include osmtogeojson in production.
+  // For the purpose of this demo, try to use osmtogeojson if available, otherwise return null.
+  if (typeof osmtogeojson === 'function') {
+    return osmtogeojson(data);
+  } else {
+    console.warn('osmtogeojson not found; recommended to include it for robust conversion. See README.');
+    return null;
+  }
+}
+
+async function fetchFromOverpass() {
+  try {
+    const resp = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      body: overpassQuery,
+      headers: { 'Content-Type': 'text/plain; charset=UTF-8' }
+    });
+    if (!resp.ok) throw new Error('Overpass fetch failed: ' + resp.status);
+    const json = await resp.json();
+
+    // Try to use osmtogeojson if present
+    const geojson = overpassToGeoJSON(json);
+    if (geojson) {
+      addBuildingsToMap(geojson);
+    } else {
+      alert('Overpass returned data but conversion to GeoJSON requires osmtogeojson.js for full support. See README for options.');
+    }
+  } catch (err) {
+    console.error(err);
+    alert('Failed to load building footprints from Overpass: ' + err.message);
+  }
+}
+
+async function fetchLocalGeojson() {
+  try {
+    const resp = await fetch(localGeojsonUrl);
+    if (!resp.ok) throw new Error(resp.statusText);
+    const geojson = await resp.json();
+    addBuildingsToMap(geojson);
+  } catch (err) {
+    console.error(err);
+    alert('Failed to load local GeoJSON: ' + err.message);
+  }
+}
+
+// Start
+if (useLocal) {
+  fetchLocalGeojson();
+} else {
+  // load osmtogeojson dynamically for robust conversion (optional)
+  const script = document.createElement('script');
+  script.src = 'https://unpkg.com/osmtogeojson@3.0.0/osmtogeojson.js';
+  script.onload = () => fetchFromOverpass();
+  script.onerror = () => {
+    alert('Failed to load osmtogeojson; conversion from Overpass to GeoJSON may not work. See README.');
+    fetchFromOverpass();
+  };
+  document.head.appendChild(script);
+}
+
+</script>
+</body>
+</html>
